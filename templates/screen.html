@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>年度预约量实时汇总</title>
+    <script src="https://cdn.bootcdn.net/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        /* ==================== 0. 核心配置区 ==================== */
+        :root {
+            /* 背景图片的原始尺寸 */
+            --bg-width: 22478;
+            --bg-height: 9465;
+            /* 背景图路径 */
+            --bg-image: url('/static/bg.jpg');
+        }
+
+        /* ==================== 1. 全局布局 ==================== */
+        body {
+            margin: 0; padding: 0;
+            background-color: #000;
+            height: 100vh; width: 100vw;
+            overflow: hidden;
+            font-family: 'Microsoft YaHei', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* ==================== 2. 主容器 ==================== */
+        #main-box {
+            background-image: var(--bg-image);
+            background-color: #eee;
+            background-size: 100% 100%;
+            background-repeat: no-repeat;
+            background-position: center;
+            aspect-ratio: var(--bg-width) / var(--bg-height);
+            width: min(100vw, 100vh * (var(--bg-width) / var(--bg-height)));
+            height: min(100vh, 100vw * (var(--bg-height) / var(--bg-width)));
+            display: flex;
+            color: white;
+            box-shadow: 0 0 5vh rgba(0,0,0,0.5); /* px替换为vh */
+        }
+
+        /* ==================== 3. 左、中、右板块布局 ==================== */
+        .section {
+            height: 100%;
+            padding: 1vh; /* px替换为vh */
+            box-sizing: border-box;
+            border-right: 0.1vh solid rgba(0, 0, 0, 0.1);
+        }
+
+        /* --- [左侧] 板块 (放二维码) --- */
+        .left-panel {
+            flex:2.78;
+            position: relative;
+            background: rgba(0, 0, 0, 0.1);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* --- [中间] 板块 (放数字) --- */
+        .center-panel {
+            flex: 4.6;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.1);
+            padding-bottom: 20vh;
+        }
+
+        /* --- [右侧] 板块 (放列表) --- */
+        .right-panel {
+            flex: 2.62;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            background-color: rgba(0, 0, 0, 0.1);
+        }
+
+        /* ==================== 4. 内部元素 ==================== */
+
+        .main-title-img {
+            width: 130%;
+            max-width: 120vh;
+            height: auto;
+            margin-top: 10vh;
+            margin-bottom: 3vh;
+            filter: drop-shadow(0.2vh 0.4vh 0.6vh rgba(0,0,0,0.3)); /* px替换为vh */
+        }
+
+        h3 {
+            font-size: 5vh; /* em替换为vh，约18cm高 */
+            margin-top: 1vh;
+            margin-bottom: 6vh;
+            color: #0a55b0;
+            text-align: center;
+            letter-spacing: 0.2vh; /* px替换为vh */
+            text-shadow: 0.2vh 0.2vh 0.4vh rgba(0,0,0,0.3); /* px替换为vh */
+        }
+
+        .right-panel h2 {
+            font-size: 4vh; /* em替换为vh */
+            color: #ff9800;
+            text-align: center;
+            border-bottom: 0.2vh solid #ff9800; /* px替换为vh */
+            padding-bottom: 1vh; /* px替换为vh */
+            margin-top: 18vh;
+            margin-bottom: 3vh; /* px替换为vh */
+            text-shadow: 0.1vh 0.1vh 0.3vh rgba(0,0,0,0.8); /* px替换为vh */
+        }
+
+        .qr-section {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            animation: fadeIn 1s ease-in-out;
+            background: rgba(255, 255, 255, 0.2);
+            padding: 1.5vh;
+            border-radius: 1vh;
+            border: 0.1vh solid rgba(0, 210, 255, 0.5); /* px替换为vh */
+            backdrop-filter: blur(5px); /* 保持px，滤镜模糊半径影响不大 */
+        }
+
+        .qr-img { width: 32vh; height: 32vh; background-color: white; padding: 0.3vh; border-radius: 0.5vh; }
+        .qr-tip { margin-top: 1vh; font-size: 3vh; color: #00d2ff; letter-spacing: 0.2vh; text-shadow: 0.1vh 0.1vh 0.2vh black; } /* px替换为vh */
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(2vh); } to { opacity: 1; transform: translateY(0); } } /* px替换为vh */
+
+        /* ==================== 5. 右侧列表 (滚动区域) ==================== */
+        /* 列表容器，限制高度并隐藏溢出，使用vh单位适配不同屏幕尺寸 */
+        #dealer-list {
+            flex: none;
+            height: 50vh;
+            overflow: hidden;
+            padding: 0 1vh; /* px替换为vh */
+        }
+
+        .list-item {
+            display: flex;
+            justify-content: space-between;
+            background: linear-gradient(90deg, rgba(32, 160, 255, 0.4), rgba(32, 160, 255, 0));
+            padding: 1.5vh 1.5vh; /* px替换为vh */
+            margin-bottom: 1.5vh; /* px替换为vh */
+            border-left: 0.4vh solid #00d2ff; /* px替换为vh */
+            border-radius: 0.4vh; /* px替换为vh */
+            font-size: 2.5vh; /* em替换为vh，约11cm高 */
+            animation: slideIn 0.5s ease-out;
+            text-shadow: 0.1vh 0.1vh 0.2vh black; /* px替换为vh */
+        }
+
+        .item-name { color: #fff; font-weight: bold; }
+        .item-amount { color: #ffeb3b; font-weight: bold; }
+
+        @keyframes slideIn { from { opacity: 0; transform: translateX(5vh); } to { opacity: 1; transform: translateX(0); } } /* px替换为vh */
+
+        #loading { position: absolute; top: 1vh; left: 1vh; color: #333; font-size: 1.5vh; z-index: 999; font-weight: bold; } /* px替换为vh */
+
+        /* ==================== 6. 拟物化机械滚轮特效 ==================== */
+        .ticker-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 1.4vh;
+            margin-bottom: 2vh;
+            padding: 1.5vh 2.5vh;
+            background: linear-gradient(to bottom, #eac47e 0%, #d7961c 100%);
+            border-radius: 2vh;
+            border: 0.2vh solid #ffdd00; /* px替换为vh */
+            box-shadow:
+                0 1vh 3vh rgba(49, 49, 49, 0.8),
+                inset 0 0.2vh 0.5vh rgba(255, 255, 255, 0.32),
+                inset 0 -0.5vh 1.5vh rgba(0, 0, 0, 0.71);
+            position: relative;
+        }
+
+        /* 此处保留px用于制造微小的金属拉丝/网格纹理，使用vh可能导致大屏上纹理过大失真 */
+        .ticker-container::before {
+            content: ""; position: absolute; top:0; left:0; right:0; bottom:0;
+            border-radius: 2vh; pointer-events: none;
+            background: repeating-linear-gradient(90deg, rgba(255,215,0,0.05) 0px, rgba(0,0,0,0.05) 2px, rgba(255,215,0,0.05) 4px);
+        }
+
+        .ticker-window {
+            width: 16vh;
+            height: 20vh;
+            background: linear-gradient(to bottom, #725b27 0%, #fcd88c 30%, #fdf6d0 50%, #af9130 70%, #705926 100%);
+            border: 0.4vh solid #ffe158; /* px替换为vh */
+            border-radius: 1.2vh;
+            box-shadow:
+                0 0 1.5vh rgba(255, 215, 0, 0.6),
+                inset 0 0.5vh 0.5vh rgba(255, 255, 240, 0.8),
+                inset 0 -0.5vh 0.3vh rgba(59, 48, 25, 0.7),
+                inset 0 0 0.1vh rgba(0,0,0,0.5);
+            overflow: hidden;
+            position: relative;
+        }
+
+        .ticker-window::after {
+            content: "";
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.47) 0%, rgba(255, 255, 255, 0.24) 40%, rgba(255, 255, 255, 0.33) 60%, rgba(252, 252, 247, 0.45) 100%);
+            z-index: 5;
+            pointer-events: none;
+            border-radius: 0.8vh; /* px替换为vh */
+            border: 0.1vh solid rgba(255,255,255,0.3); /* px替换为vh */
+        }
+
+        .ticker-strip {
+            display: flex;
+            flex-direction: column;
+            transform: translateY(0);
+            transition: transform 0.9s cubic-bezier(0.25, 1, 0.5, 1);/*音效时间调整*/
+            will-change: transform;
+            width: 100%;
+        }
+
+        .ticker-digit {
+            height: 20vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 17vh;
+            font-family: 'Arial Black', sans-serif;
+            color: #fffde7;
+            text-shadow:
+                0 0.4vh 0.6vh rgba(0,0,0,0.8),
+                0 0 1vh rgba(255, 223, 100, 0.8),
+                0 0 2vh rgba(255, 215, 0, 0.5);
+            background: linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0) 25%, rgba(0,0,0,0) 75%, rgba(0,0,0,0.6) 100%);
+        }
+
+        .ticker-strip.rolling {
+            transition: none;
+            animation: infinite-roll 0.7s linear infinite;/*每个数字滚动的速度，调整以匹配音效节奏*/
+            filter: blur(3px); /* 保持px即可，高斯模糊在不同设备上差异不大 */
+        }
+
+        @keyframes infinite-roll {
+            0% { transform: translateY(0); }
+            100% { transform: translateY(-50%); }
+        }
+
+        .unit-text {
+            font-size: 8vh; /* em替换为vh */
+            background: linear-gradient(to bottom, #fff 0%, #ffd700 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-left: 1.5vh; /* px替换为vh */
+            font-weight: bold;
+            filter: drop-shadow(0 0.2vh 0.3vh rgba(0,0,0,0.8)); /* px替换为vh */
+            font-family: 'Microsoft YaHei', sans-serif;
+        }
+
+
+/* ==================== 7. 倒计时滚轮特效 (适配浅蓝背景) ==================== */
+        .cd-window {
+            width: 8vh;
+            height: 12vh;
+            overflow: hidden;
+            position: relative;
+            /* 替换为清透的银蓝/纯白金属渐变，模拟高级浅色面板 */
+            background: linear-gradient(to bottom, #b3d9ff 0%, #e6f3ff 30%, #ffffff 50%, #e6f3ff 70%, #b3d9ff 100%);
+            border: 0.2vh solid #80cbff;
+            border-radius: 1vh;
+            margin: 0 0.3vh;
+            box-shadow: inset 0 0.5vh 1vh rgba(0, 80, 150, 0.15), 0 0.5vh 1vh rgba(0, 120, 255, 0.1);
+        }
+
+        /* 高光蒙版，增强反光玻璃质感 */
+        .cd-window::after {
+            content: "";
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.2) 40%, rgba(255, 255, 255, 0.4) 60%, rgba(255, 255, 255, 0) 100%);
+            z-index: 5;
+            pointer-events: none;
+            border-radius: 0.8vh;
+        }
+
+        .cd-strip {
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1);
+            will-change: transform;
+        }
+
+        .cd-digit {
+            height: 12vh;
+            flex-shrink: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 8vh;
+            font-family: 'Arial Black', sans-serif;
+            /* 改为深蓝色字体，在浅色面板上极具质感，且呼应大屏主标题 */
+            color: #0a55b0;
+            /* 浅色立体阴影：下方深色一点，上方白色一点，实现类似凸版印刷的效果 */
+            text-shadow: 0 0.2vh 0.2vh rgba(255,255,255,0.9), 0 0.3vh 0.5vh rgba(0,0,0,0.15);
+            /* 滚轮上下两端的暗角，保持圆柱体立体感 */
+            background: linear-gradient(to bottom, rgba(130, 190, 255, 0.3) 0%, rgba(255,255,255,0) 25%, rgba(255,255,255,0) 75%, rgba(130, 190, 255, 0.3) 100%);
+        }
+
+        .cd-colon { /* 冒号的样式 */
+            font-size: 8vh;
+            font-weight: bold;
+            color: #0a55b0;
+            font-family: 'Arial Black', sans-serif;
+            margin: 0 0.5vh;
+            text-shadow: 0 0.2vh 0.2vh rgba(255,255,255,0.9), 0 0.3vh 0.5vh rgba(0,0,0,0.15);
+            line-height: 12vh;
+            animation: cd-blink 1s infinite;
+        }
+
+        @keyframes cd-blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+    </style>
+</head>
+<body>
+    <div id="start-overlay" style="position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.9); color:white; display:flex; justify-content:center; align-items:center; z-index:9999; font-size:4vh; cursor:pointer;">
+    点击屏幕进入大屏系统
+    </div>
+
+    <div id="loading">正在连接服务器...</div>
+
+    <div id="main-box">
+        <div class="section left-panel">
+            <div id="countdown-box" style="display: flex; flex-direction: column; align-items: center; background: rgba(255,255,255,0.1); padding: 3vh; border-radius: 2vh; border: 0.2vh solid rgba(192,191,191,0.5); box-shadow: 0 1vh 2vh rgba(0,100,200,0.16); backdrop-filter: blur(10px);">
+                <div style="font-size: 4vh; color: #0a55b0; font-weight: bold; letter-spacing: 0.5vh; margin-bottom: 2vh; text-shadow: 0 0.2vh 0.4vh rgba(255,255,255,0.9);">倒计时</div>
+
+                <div style="display: flex; align-items: center;">
+                    <div class="cd-window"><div class="cd-strip" id="cd-m1"><div class="cd-digit">0</div><div class="cd-digit">1</div><div class="cd-digit">2</div><div class="cd-digit">3</div><div class="cd-digit">4</div><div class="cd-digit">5</div><div class="cd-digit">6</div><div class="cd-digit">7</div><div class="cd-digit">8</div><div class="cd-digit">9</div></div></div>
+                    <div class="cd-window"><div class="cd-strip" id="cd-m2"><div class="cd-digit">0</div><div class="cd-digit">1</div><div class="cd-digit">2</div><div class="cd-digit">3</div><div class="cd-digit">4</div><div class="cd-digit">5</div><div class="cd-digit">6</div><div class="cd-digit">7</div><div class="cd-digit">8</div><div class="cd-digit">9</div></div></div>
+
+                    <div class="cd-colon">:</div>
+
+                    <div class="cd-window"><div class="cd-strip" id="cd-s1"><div class="cd-digit">0</div><div class="cd-digit">1</div><div class="cd-digit">2</div><div class="cd-digit">3</div><div class="cd-digit">4</div><div class="cd-digit">5</div><div class="cd-digit">6</div><div class="cd-digit">7</div><div class="cd-digit">8</div><div class="cd-digit">9</div></div></div>
+                    <div class="cd-window"><div class="cd-strip" id="cd-s2"><div class="cd-digit">0</div><div class="cd-digit">1</div><div class="cd-digit">2</div><div class="cd-digit">3</div><div class="cd-digit">4</div><div class="cd-digit">5</div><div class="cd-digit">6</div><div class="cd-digit">7</div><div class="cd-digit">8</div><div class="cd-digit">9</div></div></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section center-panel">
+            <img src="/static/center_title.png" class="main-title-img" alt="2026年乐优双抗">
+            <h3>现场预约总量</h3>
+
+            <div class="ticker-container">
+                <div class="ticker-window">
+                    <div class="ticker-strip" id="digit-1">
+                        <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                        <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                    </div>
+                </div>
+
+                <div class="ticker-window">
+                    <div class="ticker-strip" id="digit-2">
+                         <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                        <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                    </div>
+                </div>
+
+                <div class="ticker-window">
+                    <div class="ticker-strip" id="digit-3">
+                         <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                        <div class="ticker-digit">0</div><div class="ticker-digit">1</div><div class="ticker-digit">2</div>
+                        <div class="ticker-digit">3</div><div class="ticker-digit">4</div><div class="ticker-digit">5</div>
+                        <div class="ticker-digit">6</div><div class="ticker-digit">7</div><div class="ticker-digit">8</div>
+                        <div class="ticker-digit">9</div>
+                    </div>
+                </div>
+
+                <div class="unit-text">万斤</div>
+            </div>
+        </div>
+
+        <div class="section right-panel">
+            <h2>最新预约信息</h2>
+            <div id="dealer-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io({ transports: ['polling'], upgrade: false });
+        const loadingDiv = document.getElementById('loading');
+
+        const overlay = document.getElementById('start-overlay');
+
+        let globalTimeLeft = 180; // 3分钟 = 180秒 
+        let globalTimerInterval = null;
+        let hasStarted = false; // 新增：用于记录是否已经收到第一条数据
+
+        // ===== 新增：用来控制倒计时滚轮翻页的函数 =====
+        function updateCountdownDisplay(totalSeconds) {
+            let m = Math.floor(totalSeconds / 60);
+            let s = totalSeconds % 60;
+
+            // 只要时间大于 60 秒，始终停留在 01:00
+            if (totalSeconds > 60) {
+                m = 1;
+                s = 0;
+            }
+
+            let m1 = Math.floor(m / 10);
+            let m2 = m % 10;
+            let s1 = Math.floor(s / 10);
+            let s2 = s % 10;
+
+            // 通过 translateY 的百分比移动数字带
+            document.getElementById('cd-m1').style.transform = `translateY(-${m1 * 10}%)`;
+            document.getElementById('cd-m2').style.transform = `translateY(-${m2 * 10}%)`;
+            document.getElementById('cd-s1').style.transform = `translateY(-${s1 * 10}%)`;
+            document.getElementById('cd-s2').style.transform = `translateY(-${s2 * 10}%)`;
+        }
+
+        // 页面刚加载时初始化一次，让它默认显示 01:00
+        updateCountdownDisplay(globalTimeLeft);
+        // ==============================================
+
+        overlay.addEventListener('click', () => {
+            // 1. 让所有音频池里的声音都处于"已准备"状态
+            audioPool.forEach(audio => {
+                audio.play().catch(() => {});
+                audio.pause();
+            });
+
+            // 新增：也让结束时的“叮”声处于已准备状态
+            dingSound.play().catch(() => {});
+            dingSound.pause();
+
+            // 2. 隐藏遮罩层
+            overlay.style.display = 'none';
+            console.log("音频已解锁，等待接收第一条数据以启动滚动！");
+        });
+
+        function startFiveMinuteTimer() {
+            globalTimerInterval = setInterval(() => {
+                globalTimeLeft--;
+
+                // 当剩余时间在 60 秒以内时，开始更新滚轮
+                if (globalTimeLeft <= 60 && globalTimeLeft >= 0) {
+                    updateCountdownDisplay(globalTimeLeft);
+                }
+
+                // 时间归零时的逻辑
+                if (globalTimeLeft <= 0) {
+                    clearInterval(globalTimerInterval);
+
+                    // 新增：播放结束提示音“叮”
+                    dingSound.currentTime = 0; // 确保音频从头开始
+                    dingSound.volume = 1.0;    // 设置音量(0.0 到 1.0)
+                    dingSound.play().catch(e => console.warn("播放叮声失败", e));
+
+                    // 停止滚动并定格最终数字
+                    stopTicker(currentTotal);
+                }
+            }, 1000);
+        }
+
+
+
+
+        // 1. 将原先的机械齿轮音效(gear1.mp3)替换为铜钱撞击音效(coin.mp3)
+        const audioPool = Array.from({ length: 15 }).map(() => new Audio('/static/coin3.mp3'));
+        let poolIndex = 0;
+
+        // 2. 新增一个专门用于结束时播放的“叮”声音效对象
+        const dingSound = new Audio('/static/ding.mp3');
+
+        function playSound(volume = 1.0) {
+            const audio = audioPool[poolIndex];
+            audio.volume = volume;
+            audio.currentTime = 0; // 瞬间将音频进度拨回起点
+            audio.play().catch(e => console.warn("等待用户首次点击页面后即可播放音效"));
+            poolIndex = (poolIndex + 1) % audioPool.length;
+        }
+
+        socket.on('connect', () => {
+            loadingDiv.innerText = "● 服务器已连接";
+            loadingDiv.style.color = "#008000";
+        });
+        socket.on('disconnect', () => {
+            loadingDiv.innerText = "● 连接断开";
+            loadingDiv.style.color = "red";
+        });
+
+        function getWanString(num) {
+            if (!num) return "000";
+            let wan = Math.round(num);
+            return wan.toString().padStart(3, '0');
+        }
+
+        let currentTotal = {{ initial_total }};
+        let stopScrollTimer = null;
+        let isRolling = false;
+        let rollingInterval = null;
+
+        function setTickerPosition(targetStr) {
+            const digits = targetStr.split('');
+            const getPos = (num) => `translateY(-${num * 5}%)`;
+
+            document.querySelectorAll('.ticker-strip').forEach(el => {
+                el.style.filter = 'blur(0)';
+            });
+
+            document.getElementById('digit-1').style.transform = getPos(digits[0]);
+            document.getElementById('digit-2').style.transform = getPos(digits[1]);
+            document.getElementById('digit-3').style.transform = getPos(digits[2]);
+        }
+
+        function startTicker() {
+            if (isRolling) return;
+            isRolling = true;
+
+            const strips = document.querySelectorAll('.ticker-strip');
+            strips.forEach(strip => {
+                strip.style.transform = 'none';
+                strip.classList.add('rolling');
+            });
+
+            if (rollingInterval) clearInterval(rollingInterval);
+            rollingInterval = setInterval(() => {
+                playSound(0.3);
+            }, 2000);// 调整基础滚动音效的节奏，300ms 的间隔能让铜钱声听起来更有节奏感，同时也给后续的减速刹车音效留出足够的空间，不会互相打架
+        }
+
+        function stopTicker(finalTotal) {
+            isRolling = false;
+
+            // 1. 立即清除循环滚动的定时器，一秒都不多等
+            if (rollingInterval) clearInterval(rollingInterval);
+
+            // 2. 强制暂停音频池中所有正在播放的滚动音效（立即切断长音频的尾音）
+            audioPool.forEach(audio => {
+                audio.pause();
+                audio.currentTime = 0;
+            });
+
+            const targetStr = getWanString(finalTotal);
+            const digits = targetStr.split('');
+            const getPos = (num) => `translateY(-${num * 5}%)`;
+
+            const strips = [
+                document.getElementById('digit-1'),
+                document.getElementById('digit-2'),
+                document.getElementById('digit-3')
+            ];
+
+            const stopOrder = [2, 1, 0];
+
+            // 3. 仅保留视觉上的动画减速刹车，没有任何干扰音效
+            stopOrder.forEach((stripIndex, i) => {
+                const startDelay = i * 300; // 保持视觉上从右到左依次停下的动画节奏不变
+
+                setTimeout(() => {
+                    const strip = strips[stripIndex];
+                    strip.classList.remove('rolling');
+                    strip.style.filter = 'blur(0)';
+                    void strip.offsetWidth;
+                    strip.style.transform = getPos(digits[stripIndex]);
+                }, startDelay);
+            });
+        }
+
+        setTickerPosition(getWanString(currentTotal));
+
+        let historyData = [];
+        let rotateTimer = null;
+        const listContainer = document.getElementById('dealer-list');
+
+        function renderTopItem(name, amount) {
+            const newItem = document.createElement('div');
+            newItem.className = 'list-item';
+
+            // 将数量除以1万，并使用 parseFloat 自动去掉末尾多余的0（比如 1.50 变 1.5）
+            let wanAmount = parseFloat(Number(amount).toFixed(2));
+            newItem.innerHTML = `
+                <span class="item-name">${name}</span>
+                <span class="item-amount">${wanAmount} 万斤</span>
+            `;
+            // --------------------
+
+            listContainer.insertBefore(newItem, listContainer.firstChild);
+            if (listContainer.children.length > 5) {
+                listContainer.removeChild(listContainer.lastChild);
+            }
+        }
+
+        function startRotateTimer() {
+            if (rotateTimer) clearInterval(rotateTimer);
+            rotateTimer = setInterval(() => {
+                if (historyData.length === 0) return;
+                const oldItem = historyData.pop();
+                historyData.unshift(oldItem);
+                renderTopItem(oldItem.name, oldItem.amount);
+            }, 2000);
+        }
+
+        function handleNewData(name, amount) {
+            const newData = { name: name, amount: amount };
+            historyData.unshift(newData);
+            renderTopItem(name, amount);
+            startRotateTimer();
+        }
+
+        socket.on('update_data', function(data) {
+            console.log("收到新数据:", data);
+            currentTotal = data.total;
+            // 新增：如果是第一次收到数据，触发滚动和 5 分钟倒计时
+            if (!hasStarted) {
+                hasStarted = true;      // 关上开关，以后再收到数据就不再触发了
+                startTicker();          // 开始数字滚动
+                startFiveMinuteTimer(); // 开始5分钟倒计时
+            }
+
+            handleNewData(data.dealer, data.latest);
+        });
+
+
+        // ================= 新增：监听后端的重置指令 =================
+        socket.on('reset_screen', function() {
+            console.log("收到重置指令，系统正在初始化...");
+
+            // 1. 核心状态变量复位
+            currentTotal = 0;
+            historyData = [];
+            hasStarted = false;
+
+            // 2. 停止所有正在运行的定时器和动画
+            if (rollingInterval) clearInterval(rollingInterval);
+            if (globalTimerInterval) clearInterval(globalTimerInterval);
+            if (rotateTimer) clearInterval(rotateTimer);
+            isRolling = false;
+
+            // 3. 强行终止所有正在播放的声音
+            audioPool.forEach(audio => { audio.pause(); audio.currentTime = 0; });
+            dingSound.pause();
+            dingSound.currentTime = 0;
+
+            // 4. 倒计时UI复位 (回到初始状态)
+            globalTimeLeft = 180;
+            updateCountdownDisplay(globalTimeLeft);
+
+            // 5. 中间大数字滚轮复位到 000
+            setTickerPosition("000");
+            document.querySelectorAll('.ticker-strip').forEach(strip => {
+                strip.classList.remove('rolling');
+                strip.style.filter = 'blur(0)';
+            });
+
+            // 6. 右侧列表清空
+            listContainer.innerHTML = '';
+
+            // 7. 重新盖上黑色的遮罩层，等待正式开始
+            overlay.style.display = 'flex';
+        });
+
+        startRotateTimer();
+    </script>
+</body>
+</html>

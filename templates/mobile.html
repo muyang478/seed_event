@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>经销商采购预约量录入</title>
+    <style>
+        body { font-family: 'Microsoft YaHei', sans-serif; padding: 20px; background-color: #f4f4f4; }
+        .card { background: white; padding: 30px 20px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+
+        /* 标题样式 */
+        h2 { text-align: center; color: #333; margin-bottom: 30px; }
+
+        /* 输入框和下拉框通用样式 */
+        select, input {
+            width: 100%;
+            padding: 15px;
+            margin-bottom: 20px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            box-sizing: border-box;
+            font-size: 16px;
+            background-color: #fff;
+            appearance: none; /* 去除原生下拉箭头样式，方便自定义(可选) */
+        }
+
+        /* 按钮样式 */
+        button {
+            width: 100%;
+            padding: 15px;
+            background-color: #00d2ff; /* 换个稍微亮一点的颜色 */
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover { background-color: #00b4d8; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        /* 提示信息 */
+        #msg { text-align: center; font-size: 16px; margin-top: 15px; height: 20px;}
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>2026年度采购确认</h2>
+
+        <select id="dealerName">
+            <option value="" disabled selected>请点击选择您公司的名字</option>
+            {% for name in dealers %}
+            <option value="{{ name }}">{{ name }}</option>
+            {% endfor %}
+        </select>
+
+        <input type="number" id="salesAmount" placeholder="输入采购预约量 (万斤)" pattern="[0-9]*">
+
+        <button onclick="submitData()" id="submitBtn">确认提交</button>
+        <p id="msg"></p>
+    </div>
+
+    <script>
+        function submitData() {
+            const amount = document.getElementById('salesAmount').value;
+            const name = document.getElementById('dealerName').value;
+            const btn = document.getElementById('submitBtn');
+            const msg = document.getElementById('msg');
+
+            // 校验逻辑增加：必须选择名字
+            if (!name) {
+                alert("请先选择您公司的名字！");
+                return;
+            }
+            if (!amount) {
+                alert("请输入采购预约数量！");
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = "提交中...";
+
+            fetch('/submit_sales', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ amount: amount, name: name })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    msg.innerText = "提交成功！感谢支持！";
+                    msg.style.color = "green";
+                    document.getElementById('salesAmount').value = '';
+                    // 提交成功后不重置名字，防止他需要再次修改，或者重置也可以看你需求
+                    // document.getElementById('dealerName').value = "";
+                } else {
+                    msg.innerText = "提交失败：" + data.msg;
+                    msg.style.color = "red";
+                    btn.disabled = false;
+                    btn.innerText = "确认提交";
+                }
+
+                // 3秒后恢复按钮状态，允许再次提交
+                setTimeout(() => {
+                    btn.disabled = false;
+                    btn.innerText = "确认提交";
+                    msg.innerText = "";
+                }, 3000);
+            })
+            .catch(error => {
+                alert("网络错误，请重试");
+                btn.disabled = false;
+                btn.innerText = "确认提交";
+            });
+        }
+    </script>
+</body>
+</html>
